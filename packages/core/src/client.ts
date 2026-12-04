@@ -97,6 +97,16 @@ export async function takeScreenshot(): Promise<string | null> {
 
 const ERRORS_KEPT = 10;
 
+/** One problem the page noted, as the `onError` listeners hear it. */
+export interface NotedError {
+  /** Where it came from: "error", "unhandled rejection", "console.error", or the word given to `noteError`. */
+  kind: string;
+  /** The message alone, for a person (a toast, say). */
+  message: string;
+  /** How many times this same kind and message has been noted on this page, this one included. 1 the first time. */
+  count: number;
+}
+
 export function createRelayClient(options: RelayClientOptions = {}) {
   const base = (options.base ?? "/relay").replace(/\/$/, "");
   const call = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
@@ -104,6 +114,9 @@ export function createRelayClient(options: RelayClientOptions = {}) {
 
   let context: RelayContext = { screen: "home" };
   const errors: string[] = [];
+  const listeners = new Set<(problem: NotedError) => void>();
+  const counts = new Map<string, number>();
+  let telling = false;
 
   function note(kind: string, problem: unknown) {
     const e = problem as { message?: unknown; stack?: unknown } | null;
@@ -114,6 +127,25 @@ export function createRelayClient(options: RelayClientOptions = {}) {
     const at = new Date().toISOString().slice(11, 19);
     errors.push(`${at} ${kind}: ${text}`.slice(0, 1200));
     if (errors.length > ERRORS_KEPT) errors.shift();
+    if (telling || listeners.size === 0) return;
+    const key = `${kind}\n${message}`;
+    // Bounded, so a page that throws a fresh message forever doesn't grow without end.
+    if (!counts.has(key) && counts.size >= 200) counts.clear();
+    const count = (counts.get(key) ?? 0) + 1;
+    counts.set(key, count);
+    // A listener that itself fails (or logs with console.error) must not be heard again, or loop.
+    telling = true;
+    try {
+      for (const listener of listeners) {
+        try {
+          listener({ kind, message: message.slice(0, 300), count });
+        } catch {
+          /* a listener's own trouble is not the page's */
+        }
+      }
+    } finally {
+      telling = false;
+    }
   }
 
   let asked: Promise<{ enabled: boolean; tidy: boolean }> | null = null;
@@ -166,6 +198,15 @@ export function createRelayClient(options: RelayClientOptions = {}) {
     },
     /** Note a problem by hand (the screen that crashed, say). */
     noteError: note,
+    /**
+     * Hear each problem as it is noted, by `watchForErrors` or `noteError`: to show a small "Something went
+     * wrong — report it" notice, say. `count` says how often the same one has come up, so a repeat can be
+     * left quiet. Returns a function that stops listening.
+     */
+    onError(listener: (problem: NotedError) => void): () => void {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
 
     browserInfo,
     takeScreenshot,

@@ -1,6 +1,6 @@
 {
   "name": "@journey-to-code/relay",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Let people report a bug or ask for a feature from inside your app, with no GitHub account. The server files it as an issue.",
   "license": "MIT",
   "repository": {

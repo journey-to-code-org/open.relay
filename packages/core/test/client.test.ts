@@ -51,6 +51,40 @@ describe("the client", () => {
     expect(errors[0]).toContain("problem 4");
   });
 
+  it("tells listeners each problem as it is noted, counting repeats", () => {
+    const client = createRelayClient({ fetch: server({}).fetch });
+    const heard: unknown[] = [];
+    const stop = client.onError((problem) => heard.push(problem));
+    client.noteError("error", new Error("boom"));
+    client.noteError("error", new Error("boom"));
+    client.noteError("render", "other");
+    expect(heard).toEqual([
+      { kind: "error", message: "boom", count: 1 },
+      { kind: "error", message: "boom", count: 2 },
+      { kind: "render", message: "other", count: 1 },
+    ]);
+    stop();
+    client.noteError("error", "after");
+    expect(heard).toHaveLength(3);
+  });
+
+  it("is not thrown off by a listener that fails or notes an error itself", async () => {
+    const { fetch, calls } = server({ "POST /relay": { status: 201, body: { number: 1 } } });
+    const client = createRelayClient({ fetch });
+    let heard = 0;
+    client.onError(() => {
+      heard++;
+      client.noteError("listener", "again");
+      throw new Error("listener broke");
+    });
+    client.onError(() => void heard++);
+    client.noteError("error", "boom");
+    expect(heard).toBe(2);
+    await client.send({ description: "", screenshot: null, browser: null });
+    // The listener's own note is still kept for the report; it just isn't told again.
+    expect(JSON.parse(String(calls[0]!.init!.body)).errors).toHaveLength(2);
+  });
+
   it("throws words for the person: the server's own, or ours", async () => {
     const refused = createRelayClient({ fetch: server({ "POST /relay": { status: 429, body: { error: "Give it ten minutes." } } }).fetch });
     await expect(refused.send({ description: "", screenshot: null, browser: null })).rejects.toThrow("Give it ten minutes.");
