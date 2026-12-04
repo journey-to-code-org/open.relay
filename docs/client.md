@@ -43,6 +43,16 @@ relay.noteError("render", error);    // by hand, for a crash screen
 
 It does this by **wrapping `console.error`**, which is global. The original still runs, and the function it returns puts it back. If another library also wraps `console.error`, stop in the reverse of the order you started.
 
+### Hearing each one as it happens
+
+```ts
+const stop = relay.onError(({ kind, message, count }) => {
+  if (count === 1) showToast("Something went wrong.", { action: "Report it", onAction: () => report.open() });
+});
+```
+
+`onError` calls you for every problem noted, by `watchForErrors` or `noteError`, with its `kind`, its `message` (cut to 300 characters) and a `count` of how many times that same kind and message has come up on this page, so a repeat can stay quiet. A listener that throws, or that logs with `console.error` itself, can't loop: what it notes is kept for the report but isn't told to listeners again. It returns a function that stops listening.
+
 ## The picture and the browser's details
 
 ```ts
